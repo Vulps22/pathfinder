@@ -11,11 +11,17 @@ interface RegisteredRoute {
   dynamicSegments: number;
 }
 
+// A `:` not escaped by toUrlPath marks a route param.
+const PARAM = /(?<!\\):/;
+
 export function toUrlPath(relativePath: string): string {
   const urlSegment = relativePath
     .replace(/\\/g, '/')
     .split('/')
-    .map(segment => segment.replace(/^\[(.+)\]$/, ':$1'))
+    .map(segment => segment
+      .split(/(\[[^\]]+\])/)
+      .map(part => /^\[.+\]$/.test(part) ? ':' + part.slice(1, -1) : part.replace(/[(){}[\]+?!:*]/g, '\\$&'))
+      .join(''))
     .join('/');
 
   return '/' + urlSegment.replace(/\/index$/, '').replace(/^index$/, '');
@@ -27,8 +33,8 @@ export function sortRoutes(routes: RegisteredRoute[]): RegisteredRoute[] {
     // When dynamic segment count is equal, the route whose first dynamic segment
     // appears later is more specific and must be registered first.
     // e.g. /question/random before /question/:id
-    const firstDynA = a.urlPath.split('/').findIndex(s => s.startsWith(':'));
-    const firstDynB = b.urlPath.split('/').findIndex(s => s.startsWith(':'));
+    const firstDynA = a.urlPath.split('/').findIndex(s => PARAM.test(s));
+    const firstDynB = b.urlPath.split('/').findIndex(s => PARAM.test(s));
     return firstDynB - firstDynA;
   });
 }
@@ -45,7 +51,7 @@ function collectRoutes(dirPath: string, basePath: string): RegisteredRoute[] {
     } else if (item.isFile() && item.name.endsWith('.js')) {
       const relativePath = relative(basePath, itemPath).replace(/\.js$/, '');
       const urlPath = toUrlPath(relativePath);
-      const dynamicSegments = (urlPath.match(/:/g) ?? []).length;
+      const dynamicSegments = (urlPath.match(/(?<!\\):/g) ?? []).length;
       routes.push({ urlPath, filePath: itemPath, dynamicSegments });
     }
   }
@@ -91,11 +97,16 @@ export async function loadRoutes(app: Express, routesPath: string): Promise<Rout
     const urlPath = info.path;
     const middleware = route.middleware ?? [];
 
-    if (route.get)    app.get(urlPath,    ...middleware, (req: Request, res: Response) => route.get!(req, res));
-    if (route.post)   app.post(urlPath,   ...middleware, (req: Request, res: Response) => route.post!(req, res));
-    if (route.put)    app.put(urlPath,    ...middleware, (req: Request, res: Response) => route.put!(req, res));
-    if (route.patch)  app.patch(urlPath,  ...middleware, (req: Request, res: Response) => route.patch!(req, res));
-    if (route.delete) app.delete(urlPath, ...middleware, (req: Request, res: Response) => route.delete!(req, res));
+    try {
+      if (route.get)    app.get(urlPath,    ...middleware, (req: Request, res: Response) => route.get!(req, res));
+      if (route.post)   app.post(urlPath,   ...middleware, (req: Request, res: Response) => route.post!(req, res));
+      if (route.put)    app.put(urlPath,    ...middleware, (req: Request, res: Response) => route.put!(req, res));
+      if (route.patch)  app.patch(urlPath,  ...middleware, (req: Request, res: Response) => route.patch!(req, res));
+      if (route.delete) app.delete(urlPath, ...middleware, (req: Request, res: Response) => route.delete!(req, res));
+    } catch (err) {
+      console.error(`[Router] Invalid route file name: ${info.file}`);
+      throw err;
+    }
 
     console.log(`[Router] Registered: ${urlPath}`);
   }

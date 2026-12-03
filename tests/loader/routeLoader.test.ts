@@ -5,6 +5,7 @@ import { toUrlPath, sortRoutes, loadRoutes, listRoutes } from '../../src/loader/
 
 const FIXTURES = join(__dirname, '../fixtures/routes');
 const INVALID_FIXTURES = join(__dirname, '../fixtures/invalid-routes');
+const SPECIAL_FIXTURES = join(__dirname, '../fixtures/special-routes');
 
 describe('toUrlPath', () => {
   it('converts a simple file path to a URL', () => {
@@ -29,6 +30,25 @@ describe('toUrlPath', () => {
 
   it('handles Windows-style backslash separators', () => {
     expect(toUrlPath('api\\v1\\item\\[id]')).toBe('/api/v1/item/:id');
+  });
+
+  it('escapes Express route syntax in static file names', () => {
+    expect(toUrlPath('c++')).toBe('/c\\+\\+');
+    expect(toUrlPath('about(us)')).toBe('/about\\(us\\)');
+    expect(toUrlPath('feed{rss}')).toBe('/feed\\{rss\\}');
+    expect(toUrlPath('user:info')).toBe('/user\\:info');
+    expect(toUrlPath('star*')).toBe('/star\\*');
+    expect(toUrlPath('why?!')).toBe('/why\\?\\!');
+  });
+
+  it('converts [param] placeholders inside a segment', () => {
+    expect(toUrlPath('feeds/[slug].xml')).toBe('/feeds/:slug.xml');
+    expect(toUrlPath('files/[name].[ext]')).toBe('/files/:name.:ext');
+  });
+
+  it('escapes brackets that are not a [param] placeholder', () => {
+    expect(toUrlPath('odd]name')).toBe('/odd\\]name');
+    expect(toUrlPath('empty[]')).toBe('/empty\\[\\]');
   });
 });
 
@@ -154,6 +174,43 @@ describe('loadRoutes (integration)', () => {
     const file = join(INVALID_FIXTURES, 'default-export', 'users.js');
     await expect(loadRoutes(app, join(INVALID_FIXTURES, 'default-export')))
       .rejects.toThrow(`Route file ${file} must export a \`route\` object`);
+  });
+});
+
+describe('loadRoutes with special characters in file names (#45)', () => {
+  let app: express.Express;
+
+  beforeAll(async () => {
+    app = express();
+    await loadRoutes(app, SPECIAL_FIXTURES);
+  });
+
+  it.each([
+    ['/c++', {}],
+    ['/about(us)', {}],
+    ['/feeds/news.xml', { slug: 'news' }],
+    ['/files/report.pdf', { name: 'report', ext: 'pdf' }],
+  ])('serves %s', async (path, params) => {
+    const res = await request(app).get(path);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ params });
+  });
+
+  it('serves a static file name before a [param] one in the same folder', async () => {
+    const res = await request(app).get('/feeds/latest.xml');
+    expect(res.body).toEqual({ params: {} });
+  });
+
+  it('matches + literally, not as a repeat', async () => {
+    const res = await request(app).get('/cc');
+    expect(res.status).toBe(404);
+  });
+
+  it('logs the route file and rethrows when Express rejects its name', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(loadRoutes(express(), join(INVALID_FIXTURES, 'bad-param'))).rejects.toThrow(TypeError);
+    expect(spy).toHaveBeenCalledWith('[Router] Invalid route file name: [1st].js');
+    spy.mockRestore();
   });
 });
 

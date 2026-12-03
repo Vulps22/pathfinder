@@ -10,8 +10,11 @@ Each file under `routesPath` becomes a route. The file path maps to a URL path:
 | `routes/api/v1/item/index.js` | `/api/v1/item` |
 | `routes/api/v1/item/[id].js` | `/api/v1/item/:id` |
 | `routes/api/v1/item/[id]/action.js` | `/api/v1/item/:id/action` |
+| `routes/feeds/[slug].xml.js` | `/feeds/:slug.xml` |
+| `routes/c++.js` | `/c++` (matched literally) |
 
-- Square-bracket segments (`[id]`) become Express dynamic params (`:id`), available as `req.params.id`.
+- Square-bracket segments (`[id]`) become Express dynamic params (`:id`), available as `req.params.id`. A placeholder can share a segment with other text, so `[name].[ext].js` gives `req.params.name` and `req.params.ext`.
+- Any other text in a file name is matched literally. Characters Express treats as route syntax, such as `+`, `(` and `*`, are escaped for you.
 - `index.js` files map to their parent directory.
 - Only compiled `.js` files are loaded, so point `routesPath` at your build output.
 

@@ -1,4 +1,4 @@
-import { Express, Request, Response } from 'express';
+import { Express, NextFunction, Request, Response } from 'express';
 import { readdirSync } from 'fs';
 import { join, relative } from 'path';
 import { ApiRoute, RouteInfo, RouteMethod } from '../types/ApiRoute';
@@ -90,8 +90,30 @@ export async function listRoutes(routesPath: string): Promise<RouteInfo[]> {
   return (await resolveRoutes(routesPath)).map(({ info }) => info);
 }
 
+// Decode the request path before matching, so `/feed%7Brss%7D` reaches feed{rss}.js.
+// `/`, `?`, `#` and `%` stay encoded: decoding them would change the path's shape,
+// and Express decodes params again after matching.
+export function decodePath(req: Request, _res: Response, next: NextFunction): void {
+  const queryStart = req.url.indexOf('?');
+  const path = queryStart === -1 ? req.url : req.url.slice(0, queryStart);
+  const query = queryStart === -1 ? '' : req.url.slice(queryStart);
+
+  try {
+    const decoded = path
+      .split(/(%2[fF5]|%3[fF]|%23)/)
+      .map((part, i) => i % 2 ? part : decodeURIComponent(part))
+      .join('');
+    req.url = decoded + query;
+  } catch {
+    // Malformed encoding: leave the path alone and let Express handle it.
+  }
+
+  next();
+}
+
 export async function loadRoutes(app: Express, routesPath: string): Promise<RouteInfo[]> {
   const resolved = await resolveRoutes(routesPath);
+  app.use(decodePath);
 
   for (const { info, route } of resolved) {
     const urlPath = info.path;

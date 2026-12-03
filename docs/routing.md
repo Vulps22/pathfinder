@@ -14,7 +14,7 @@ Each file under `routesPath` becomes a route. The file path maps to a URL path:
 | `routes/c++.js` | `/c++` (matched literally) |
 
 - Square-bracket segments (`[id]`) become Express dynamic params (`:id`), available as `req.params.id`. A placeholder can share a segment with other text, so `[name].[ext].js` gives `req.params.name` and `req.params.ext`.
-- Any other text in a file name is matched literally. Characters Express treats as route syntax, such as `+`, `(` and `*`, are escaped for you.
+- Any other text in a file name is matched literally. Characters Express treats as route syntax, such as `+`, `(` and `*`, are escaped for you. The request path is decoded before matching, so `/feed%7Brss%7D` reaches `feed{rss}.js`. An encoded `/` (`%2F`) stays inside one segment.
 - `index.js` files map to their parent directory.
 - Only compiled `.js` files are loaded, so point `routesPath` at your build output.
 

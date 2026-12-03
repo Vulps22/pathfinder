@@ -1,10 +1,11 @@
 import express from 'express';
 import request from 'supertest';
 import { join } from 'path';
-import { toUrlPath, sortRoutes, loadRoutes, listRoutes } from '../../src/loader/routeLoader';
+import { toUrlPath, sortRoutes, loadRoutes, listRoutes, decodePath } from '../../src/loader/routeLoader';
 
 const FIXTURES = join(__dirname, '../fixtures/routes');
 const INVALID_FIXTURES = join(__dirname, '../fixtures/invalid-routes');
+const SPECIAL_FIXTURES = join(__dirname, '../fixtures/special-routes');
 
 describe('toUrlPath', () => {
   it('converts a simple file path to a URL', () => {
@@ -29,6 +30,25 @@ describe('toUrlPath', () => {
 
   it('handles Windows-style backslash separators', () => {
     expect(toUrlPath('api\\v1\\item\\[id]')).toBe('/api/v1/item/:id');
+  });
+
+  it('escapes Express route syntax in static file names', () => {
+    expect(toUrlPath('c++')).toBe('/c\\+\\+');
+    expect(toUrlPath('about(us)')).toBe('/about\\(us\\)');
+    expect(toUrlPath('feed{rss}')).toBe('/feed\\{rss\\}');
+    expect(toUrlPath('user:info')).toBe('/user\\:info');
+    expect(toUrlPath('star*')).toBe('/star\\*');
+    expect(toUrlPath('why?!')).toBe('/why\\?\\!');
+  });
+
+  it('converts [param] placeholders inside a segment', () => {
+    expect(toUrlPath('feeds/[slug].xml')).toBe('/feeds/:slug.xml');
+    expect(toUrlPath('files/[name].[ext]')).toBe('/files/:name.:ext');
+  });
+
+  it('escapes brackets that are not a [param] placeholder', () => {
+    expect(toUrlPath('odd]name')).toBe('/odd\\]name');
+    expect(toUrlPath('empty[]')).toBe('/empty\\[\\]');
   });
 });
 
@@ -185,6 +205,70 @@ describe('loadRoutes (integration)', () => {
     const file = join(INVALID_FIXTURES, 'default-export', 'users.js');
     await expect(loadRoutes(app, join(INVALID_FIXTURES, 'default-export')))
       .rejects.toThrow(`Route file ${file} must export a \`route\` object`);
+  });
+});
+
+describe('loadRoutes with special characters in file names (#45)', () => {
+  let app: express.Express;
+
+  beforeAll(async () => {
+    app = express();
+    await loadRoutes(app, SPECIAL_FIXTURES);
+  });
+
+  it.each([
+    ['/c++', {}],
+    ['/about(us)', {}],
+    ['/feed{rss}', {}],
+    ['/feed%7Brss%7D', {}],
+    ['/c%2B%2B', {}],
+    ['/feeds/news.xml', { slug: 'news' }],
+    ['/files/report.pdf', { name: 'report', ext: 'pdf' }],
+  ])('serves %s', async (path, params) => {
+    const res = await request(app).get(path);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ params });
+  });
+
+  it('serves a static file name before a [param] one in the same folder', async () => {
+    const res = await request(app).get('/feeds/latest.xml');
+    expect(res.body).toEqual({ params: {} });
+  });
+
+  it('decodes params once', async () => {
+    const res = await request(app).get('/feeds/caf%C3%A9%2025%25.xml');
+    expect(res.body).toEqual({ params: { slug: 'café 25%' } });
+  });
+
+  it('keeps an encoded slash inside one segment', async () => {
+    const res = await request(app).get('/files/a%2Fb.pdf');
+    expect(res.body).toEqual({ params: { name: 'a/b', ext: 'pdf' } });
+    expect((await request(app).get('/feeds%2Fnews.xml')).status).toBe(404);
+  });
+
+  it('leaves the query string encoded', () => {
+    const req = { url: '/c%2B%2B?q=%7B%26' } as express.Request;
+    const next = jest.fn();
+    decodePath(req, {} as express.Response, next);
+    expect(req.url).toBe('/c++?q=%7B%26');
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('leaves malformed encoding for Express to handle', async () => {
+    const res = await request(app).get('/feeds/%E0%A4%A.xml');
+    expect(res.status).toBe(400);
+  });
+
+  it('matches + literally, not as a repeat', async () => {
+    const res = await request(app).get('/cc');
+    expect(res.status).toBe(404);
+  });
+
+  it('logs the route file and rethrows when Express rejects its name', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(loadRoutes(express(), join(INVALID_FIXTURES, 'bad-param'))).rejects.toThrow(TypeError);
+    expect(spy).toHaveBeenCalledWith('[Router] Invalid route file name: [1st].js');
+    spy.mockRestore();
   });
 });
 

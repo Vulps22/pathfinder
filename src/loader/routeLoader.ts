@@ -1,4 +1,4 @@
-import { Express, Request, Response } from 'express';
+import { Express, NextFunction, Request, Response } from 'express';
 import { readdirSync } from 'fs';
 import { join, relative } from 'path';
 import { ApiRoute, RouteInfo, RouteMethod } from '../types/ApiRoute';
@@ -11,11 +11,17 @@ interface RegisteredRoute {
   dynamicSegments: number;
 }
 
+// A `:` not escaped by toUrlPath marks a route param.
+const PARAM = /(?<!\\):/;
+
 export function toUrlPath(relativePath: string): string {
   const urlSegment = relativePath
     .replace(/\\/g, '/')
     .split('/')
-    .map(segment => segment.replace(/^\[(.+)\]$/, ':$1'))
+    .map(segment => segment
+      .split(/(\[[^\]]+\])/)
+      .map(part => /^\[.+\]$/.test(part) ? ':' + part.slice(1, -1) : part.replace(/[(){}[\]+?!:*]/g, '\\$&'))
+      .join(''))
     .join('/');
 
   return '/' + urlSegment.replace(/\/index$/, '').replace(/^index$/, '');
@@ -27,8 +33,8 @@ export function sortRoutes(routes: RegisteredRoute[]): RegisteredRoute[] {
     // When dynamic segment count is equal, the route whose first dynamic segment
     // appears later is more specific and must be registered first.
     // e.g. /question/random before /question/:id
-    const firstDynA = a.urlPath.split('/').findIndex(s => s.startsWith(':'));
-    const firstDynB = b.urlPath.split('/').findIndex(s => s.startsWith(':'));
+    const firstDynA = a.urlPath.split('/').findIndex(s => PARAM.test(s));
+    const firstDynB = b.urlPath.split('/').findIndex(s => PARAM.test(s));
     return firstDynB - firstDynA;
   });
 }
@@ -45,7 +51,7 @@ function collectRoutes(dirPath: string, basePath: string): RegisteredRoute[] {
     } else if (item.isFile() && item.name.endsWith('.js')) {
       const relativePath = relative(basePath, itemPath).replace(/\.js$/, '');
       const urlPath = toUrlPath(relativePath);
-      const dynamicSegments = (urlPath.match(/:/g) ?? []).length;
+      const dynamicSegments = (urlPath.match(/(?<!\\):/g) ?? []).length;
       routes.push({ urlPath, filePath: itemPath, dynamicSegments });
     }
   }
@@ -84,23 +90,50 @@ export async function listRoutes(routesPath: string): Promise<RouteInfo[]> {
   return (await resolveRoutes(routesPath)).map(({ info }) => info);
 }
 
+// Decode the request path before matching, so `/feed%7Brss%7D` reaches feed{rss}.js.
+// `/`, `?`, `#` and `%` stay encoded: decoding them would change the path's shape,
+// and Express decodes params again after matching.
+export function decodePath(req: Request, _res: Response, next: NextFunction): void {
+  const queryStart = req.url.indexOf('?');
+  const path = queryStart === -1 ? req.url : req.url.slice(0, queryStart);
+  const query = queryStart === -1 ? '' : req.url.slice(queryStart);
+
+  try {
+    const decoded = path
+      .split(/(%2[fF5]|%3[fF]|%23)/)
+      .map((part, i) => i % 2 ? part : decodeURIComponent(part))
+      .join('');
+    req.url = decoded + query;
+  } catch {
+    // Malformed encoding: leave the path alone and let Express handle it.
+  }
+
+  next();
+}
+
 export async function loadRoutes(app: Express, routesPath: string): Promise<RouteInfo[]> {
   const resolved = await resolveRoutes(routesPath);
+  app.use(decodePath);
 
   for (const { info, route } of resolved) {
     const urlPath = info.path;
     const middleware = route.middleware ?? [];
 
-    // head goes before get, or Express answers HEAD with the get handler.
-    // all goes last so it only catches methods the file doesn't define.
-    if (route.head)   app.head(urlPath,   ...middleware, (req: Request, res: Response) => route.head!(req, res));
-    if (route.get)    app.get(urlPath,    ...middleware, (req: Request, res: Response) => route.get!(req, res));
-    if (route.post)   app.post(urlPath,   ...middleware, (req: Request, res: Response) => route.post!(req, res));
-    if (route.put)    app.put(urlPath,    ...middleware, (req: Request, res: Response) => route.put!(req, res));
-    if (route.patch)  app.patch(urlPath,  ...middleware, (req: Request, res: Response) => route.patch!(req, res));
-    if (route.delete) app.delete(urlPath, ...middleware, (req: Request, res: Response) => route.delete!(req, res));
-    if (route.options) app.options(urlPath, ...middleware, (req: Request, res: Response) => route.options!(req, res));
-    if (route.all)    app.all(urlPath,    ...middleware, (req: Request, res: Response) => route.all!(req, res));
+    try {
+      // head goes before get, or Express answers HEAD with the get handler.
+      // all goes last so it only catches methods the file doesn't define.
+      if (route.head)   app.head(urlPath,   ...middleware, (req: Request, res: Response) => route.head!(req, res));
+      if (route.get)    app.get(urlPath,    ...middleware, (req: Request, res: Response) => route.get!(req, res));
+      if (route.post)   app.post(urlPath,   ...middleware, (req: Request, res: Response) => route.post!(req, res));
+      if (route.put)    app.put(urlPath,    ...middleware, (req: Request, res: Response) => route.put!(req, res));
+      if (route.patch)  app.patch(urlPath,  ...middleware, (req: Request, res: Response) => route.patch!(req, res));
+      if (route.delete) app.delete(urlPath, ...middleware, (req: Request, res: Response) => route.delete!(req, res));
+      if (route.options) app.options(urlPath, ...middleware, (req: Request, res: Response) => route.options!(req, res));
+      if (route.all)    app.all(urlPath,    ...middleware, (req: Request, res: Response) => route.all!(req, res));
+    } catch (err) {
+      console.error(`[Router] Invalid route file name: ${info.file}`);
+      throw err;
+    }
 
     console.log(`[Router] Registered: ${urlPath}`);
   }

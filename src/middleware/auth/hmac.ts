@@ -14,6 +14,8 @@ export interface HmacAuthOptions {
   secret: string;
   header: string;
   parseSignature?: (value: string) => string;
+  algorithm?: string;
+  encoding?: 'hex' | 'base64';
   replay?: HmacReplayOptions | false;
 }
 
@@ -27,13 +29,16 @@ const defaultSignedPayload = (timestamp: string, body: Buffer): Buffer =>
   Buffer.concat([Buffer.from(`${timestamp}.`), body]);
 
 export function hmac(options: HmacAuthOptions): RequestHandler {
-  const { secret, header, parseSignature = (v: string) => v } = options;
+  const { secret, header, parseSignature = (v: string) => v, algorithm = 'sha256', encoding = 'hex' } = options;
   const replay = options.replay || undefined;
 
   // An empty key makes every signature trivially forgeable, so refuse it at setup time.
   if (typeof secret !== 'string' || secret.length === 0) {
     throw new Error('auth.hmac() requires a non-empty secret');
   }
+
+  // Throws at setup for an algorithm Node doesn't support, rather than on the first request.
+  createHmac(algorithm, secret);
 
   // Replay protection can't default on (some senders have no timestamp), so nudge anyone who hasn't chosen either way.
   if (options.replay === undefined) {
@@ -81,13 +86,12 @@ export function hmac(options: HmacAuthOptions): RequestHandler {
     }
 
     const signature = parseSignature(headerValue);
-    const expected = createHmac('sha256', secret).update(payload).digest('hex');
+    const expected = createHmac(algorithm, secret).update(payload).digest();
 
     let valid = false;
     try {
-      const sigBuffer = Buffer.from(signature, 'hex');
-      const expBuffer = Buffer.from(expected, 'hex');
-      valid = sigBuffer.length === expBuffer.length && timingSafeEqual(sigBuffer, expBuffer);
+      const sigBuffer = Buffer.from(signature, encoding);
+      valid = sigBuffer.length === expected.length && timingSafeEqual(sigBuffer, expected);
     } catch {
       valid = false;
     }
@@ -98,7 +102,7 @@ export function hmac(options: HmacAuthOptions): RequestHandler {
 
     // Key on our own digest, not the header, so re-encoding the same signature (e.g. upper-case hex) can't dodge the check.
     // Kept until the timestamp can no longer pass the tolerance check, after which that rejects the replay instead.
-    if (store && !(await store.add(expected, (timestamp + tolerance + 1) * 1000))) {
+    if (store && !(await store.add(expected.toString('hex'), (timestamp + tolerance + 1) * 1000))) {
       throw new NotAuthorisedError('Request already processed');
     }
 

@@ -122,14 +122,14 @@ export async function loadRoutes(app: Express, routesPath: string): Promise<Rout
     try {
       // head goes before get, or Express answers HEAD with the get handler.
       // all goes last so it only catches methods the file doesn't define.
-      if (route.head)   app.head(urlPath,   ...middleware, (req: Request, res: Response) => route.head!(req, res));
-      if (route.get)    app.get(urlPath,    ...middleware, (req: Request, res: Response) => route.get!(req, res));
-      if (route.post)   app.post(urlPath,   ...middleware, (req: Request, res: Response) => route.post!(req, res));
-      if (route.put)    app.put(urlPath,    ...middleware, (req: Request, res: Response) => route.put!(req, res));
-      if (route.patch)  app.patch(urlPath,  ...middleware, (req: Request, res: Response) => route.patch!(req, res));
-      if (route.delete) app.delete(urlPath, ...middleware, (req: Request, res: Response) => route.delete!(req, res));
-      if (route.options) app.options(urlPath, ...middleware, (req: Request, res: Response) => route.options!(req, res));
-      if (route.all)    app.all(urlPath,    ...middleware, (req: Request, res: Response) => route.all!(req, res));
+      if (route.head)   app.head(urlPath,   ...middleware, (req: Request, res: Response, next: NextFunction) => route.head!(req, res, next));
+      if (route.get)    app.get(urlPath,    ...middleware, (req: Request, res: Response, next: NextFunction) => route.get!(req, res, next));
+      if (route.post)   app.post(urlPath,   ...middleware, (req: Request, res: Response, next: NextFunction) => route.post!(req, res, next));
+      if (route.put)    app.put(urlPath,    ...middleware, (req: Request, res: Response, next: NextFunction) => route.put!(req, res, next));
+      if (route.patch)  app.patch(urlPath,  ...middleware, (req: Request, res: Response, next: NextFunction) => route.patch!(req, res, next));
+      if (route.delete) app.delete(urlPath, ...middleware, (req: Request, res: Response, next: NextFunction) => route.delete!(req, res, next));
+      if (route.options) app.options(urlPath, ...middleware, (req: Request, res: Response, next: NextFunction) => route.options!(req, res, next));
+      if (route.all)    app.all(urlPath,    ...middleware, (req: Request, res: Response, next: NextFunction) => route.all!(req, res, next));
     } catch (err) {
       console.error(`[Router] Invalid route file name: ${info.file}`);
       throw err;

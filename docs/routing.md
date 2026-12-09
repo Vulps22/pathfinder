@@ -44,6 +44,8 @@ export const route: ApiRoute = {
 };
 ```
 
+Handlers can be sync or async, and receive `(req, res, next)` like any Express handler.
+
 A request using a method the file doesn't define gets a `404`, unless the file defines `all`.
 
 ### `head`

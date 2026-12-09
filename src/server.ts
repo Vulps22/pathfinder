@@ -8,23 +8,30 @@ export interface GracefulShutdownOptions {
   timeout?: number; // ms to wait for in-flight requests before forcing exit (default 10000)
 }
 
+export interface Logger {
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
+
 export interface ServerOptions {
   port: number;
   routesPath: string;
   gracefulShutdown?: boolean | GracefulShutdownOptions;
+  logger?: Logger; // where startup and shutdown messages go (default console)
 }
 
 const DEFAULT_SHUTDOWN_TIMEOUT = 10_000;
 const SHUTDOWN_SIGNALS: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
 
 export async function createServer(options: ServerOptions): Promise<http.Server> {
-  const { port, routesPath, gracefulShutdown } = options;
+  const { port, routesPath, gracefulShutdown, logger = console } = options;
   const app = express();
 
   if (existsSync(routesPath)) {
-    await loadRoutes(app, routesPath);
+    await loadRoutes(app, routesPath, logger);
   } else {
-    console.warn(`[Server] Routes path not found: ${routesPath}`);
+    logger.warn(`[Server] Routes path not found: ${routesPath}`);
   }
 
   app.use(notFoundHandler);
@@ -36,7 +43,7 @@ export async function createServer(options: ServerOptions): Promise<http.Server>
         reject(err);
         return;
       }
-      console.log(`[Server] Listening on port ${port}`);
+      logger.info(`[Server] Listening on port ${port}`);
       resolve(server);
     });
   });
@@ -45,7 +52,7 @@ export async function createServer(options: ServerOptions): Promise<http.Server>
     const timeout = typeof gracefulShutdown === 'object'
       ? gracefulShutdown.timeout ?? DEFAULT_SHUTDOWN_TIMEOUT
       : DEFAULT_SHUTDOWN_TIMEOUT;
-    handleShutdownSignals(server, timeout);
+    handleShutdownSignals(server, timeout, logger);
   }
 
   return server;
@@ -54,13 +61,13 @@ export async function createServer(options: ServerOptions): Promise<http.Server>
 // On the first SIGTERM/SIGINT, stop accepting connections, let in-flight
 // requests finish, then exit. A second signal falls through to Node's
 // default handler and kills the process immediately.
-function handleShutdownSignals(server: http.Server, timeout: number): void {
+function handleShutdownSignals(server: http.Server, timeout: number, logger: Logger): void {
   const onSignal = (signal: NodeJS.Signals) => {
     removeListeners();
-    console.log(`[Server] ${signal} received, closing server`);
+    logger.info(`[Server] ${signal} received, closing server`);
 
     const timer = setTimeout(() => {
-      console.error(`[Server] Requests still open after ${timeout}ms, forcing exit`);
+      logger.error(`[Server] Requests still open after ${timeout}ms, forcing exit`);
       server.closeAllConnections();
       process.exit(1);
     }, timeout);
@@ -69,11 +76,11 @@ function handleShutdownSignals(server: http.Server, timeout: number): void {
     server.close(err => {
       clearTimeout(timer);
       if (err) {
-        console.error('[Server] Error while closing:', err);
+        logger.error('[Server] Error while closing:', err);
         process.exit(1);
         return;
       }
-      console.log('[Server] Closed');
+      logger.info('[Server] Closed');
       process.exit(0);
     });
     server.closeIdleConnections();

@@ -34,6 +34,7 @@ interface ServerOptions {
   port: number;       // port to listen on
   routesPath: string; // folder of compiled .js route files
   gracefulShutdown?: boolean | GracefulShutdownOptions; // close cleanly on SIGTERM/SIGINT (default false)
+  logger?: Logger;    // where startup and shutdown messages go (default console)
 }
 ```
 
@@ -74,6 +75,44 @@ await createServer({
   gracefulShutdown: { timeout: 25_000 },
 });
 ```
+
+### `Logger`
+
+Where pathfinder sends its startup and shutdown messages when passed as `logger`: one `[Router] Registered:` line per route, `[Server] Listening on port`, the missing `routesPath` warning, and the graceful shutdown messages. Without it, they go to `console`.
+
+Any object with `info`, `warn` and `error` methods works, so `console`, pino and winston loggers can be passed as they are.
+
+```ts
+interface Logger {
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
+```
+
+```ts
+import pino from 'pino';
+import { createServer } from '@vulps22/pathfinder';
+
+// Send pathfinder's messages through the app's JSON logs.
+await createServer({
+  port: 3000,
+  routesPath: __dirname + '/routes',
+  logger: pino(),
+});
+```
+
+To keep test output quiet, pass a logger that does nothing:
+
+```ts
+import { createServer, Logger } from '@vulps22/pathfinder';
+
+const quiet: Logger = { info() {}, warn() {}, error() {} };
+
+const server = await createServer({ port: 0, routesPath: __dirname + '/routes', logger: quiet });
+```
+
+`errorHandler` and `auth.hmac()` are set up separately from `createServer()`, so their errors and warnings still go to `console`.
 
 ## Routes
 

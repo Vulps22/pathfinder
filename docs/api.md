@@ -82,18 +82,22 @@ await createServer({
 The shape of the `route` object every route file exports. Define any of `get`, `post`, `put`, `patch`, `delete`, `head` and `options`, plus `all` to catch any method the file doesn't define, and an optional `middleware` list that runs before whichever method matched.
 
 ```ts
+type RouteHandler = (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
+
 interface ApiRoute {
   middleware?: Middleware[];
-  get?:    (req: Request, res: Response) => Promise<void>;
-  post?:   (req: Request, res: Response) => Promise<void>;
-  put?:    (req: Request, res: Response) => Promise<void>;
-  patch?:  (req: Request, res: Response) => Promise<void>;
-  delete?: (req: Request, res: Response) => Promise<void>;
-  head?:    (req: Request, res: Response) => Promise<void>;
-  options?: (req: Request, res: Response) => Promise<void>;
-  all?:     (req: Request, res: Response) => Promise<void>;
+  get?:     RouteHandler;
+  post?:    RouteHandler;
+  put?:     RouteHandler;
+  patch?:   RouteHandler;
+  delete?:  RouteHandler;
+  head?:    RouteHandler;
+  options?: RouteHandler;
+  all?:     RouteHandler;
 }
 ```
+
+Handlers can be sync or async. An error thrown in either kind, or a rejected promise, goes to the error handler. Handlers also get `next`, so callback-style code can pass an error on with `next(err)`.
 
 ```ts
 // routes/books/[id].ts  ->  /books/:id
@@ -108,6 +112,29 @@ export const route: ApiRoute = {
   delete: async (req, res) => {
     await books.remove(req.params.id);
     res.status(204).send();
+  },
+};
+```
+
+```ts
+// routes/health.ts  ->  /health
+import { ApiRoute } from '@vulps22/pathfinder';
+
+export const route: ApiRoute = {
+  get: (req, res) => {
+    res.json({ status: 'up', uptime: process.uptime() });
+  },
+};
+```
+
+```ts
+// routes/uploads.ts  ->  /uploads
+import { ApiRoute } from '@vulps22/pathfinder';
+
+export const route: ApiRoute = {
+  post: (req, res, next) => {
+    // A callback-style storage client: hand any failure to the error handler.
+    storage.save(req.body, (err, file) => err ? next(err) : res.status(201).json({ id: file.id }));
   },
 };
 ```

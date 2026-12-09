@@ -336,7 +336,7 @@ export const route: ApiRoute = {
 
 ### `auth.hmac()`
 
-Verifies an HMAC-SHA256 signature over the raw request body, in constant time, as used by webhook senders like GitHub and Stripe. Throws at creation if `secret` is empty. Logs a warning at creation if `replay` isn't set (pass `false` to turn replay protection off without the warning). Responds `401` for a missing or wrong signature. Needs `rawBody()` first.
+Verifies an HMAC signature (SHA-256 hex by default) over the raw request body, in constant time, as used by webhook senders like GitHub, Stripe and Shopify. Throws at creation if `secret` is empty or `algorithm` is unsupported. Logs a warning at creation if `replay` isn't set (pass `false` to turn replay protection off without the warning). Responds `401` for a missing or wrong signature. Needs `rawBody()` first.
 
 ```ts
 auth.hmac(options: HmacAuthOptions): RequestHandler
@@ -371,7 +371,9 @@ The options passed to `auth.hmac()`.
 interface HmacAuthOptions {
   secret: string;                             // shared signing secret, non-empty
   header: string;                             // header carrying the signature
-  parseSignature?: (value: string) => string; // turns the header value into a hex digest
+  parseSignature?: (value: string) => string; // pulls the signature out of the header value
+  algorithm?: string;                         // HMAC algorithm, default 'sha256'
+  encoding?: 'hex' | 'base64';                // signature encoding, default 'hex'
   replay?: HmacReplayOptions | false;         // turns on replay protection; false leaves it off, unset warns at startup
 }
 ```
@@ -382,8 +384,7 @@ import { ApiRoute, auth, rawBody } from '@vulps22/pathfinder';
 const shopifyWebhook: auth.HmacAuthOptions = {
   secret: process.env.SHOPIFY_WEBHOOK_SECRET!,
   header: 'x-shopify-hmac-sha256',
-  // Shopify sends base64, so convert it to hex
-  parseSignature: value => Buffer.from(value, 'base64').toString('hex'),
+  encoding: 'base64',
   // Shopify sends no timestamp, so replay protection can't be used
   replay: false,
 };
@@ -392,6 +393,35 @@ export const route: ApiRoute = {
   middleware: [rawBody(), auth.hmac(shopifyWebhook)],
   // ...
 };
+```
+
+#### `algorithm`
+
+The HMAC algorithm the sender signs with. Defaults to `'sha256'`. Takes any algorithm Node's `crypto.createHmac()` supports, such as `'sha1'` or `'sha512'`. An unsupported name makes `auth.hmac()` throw at startup.
+
+```ts
+// Intercom signs with SHA-1 and sends `sha1=<hex>`
+auth.hmac({
+  secret: process.env.INTERCOM_CLIENT_SECRET!,
+  header: 'x-hub-signature',
+  algorithm: 'sha1',
+  parseSignature: value => value.replace('sha1=', ''),
+  replay: false,
+});
+```
+
+#### `encoding`
+
+How the signature in the header is encoded: `'hex'` (the default) or `'base64'`. The header is decoded to bytes and compared with the computed digest, so a hex signature sent to a `'base64'` route is rejected.
+
+```ts
+// Shopify sends a base64 SHA-256 signature
+auth.hmac({
+  secret: process.env.SHOPIFY_WEBHOOK_SECRET!,
+  header: 'x-shopify-hmac-sha256',
+  encoding: 'base64',
+  replay: false,
+});
 ```
 
 ### `auth.HmacReplayOptions`

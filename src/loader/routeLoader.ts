@@ -2,6 +2,7 @@ import { Express, NextFunction, Request, Response } from 'express';
 import { readdirSync } from 'fs';
 import { join, relative } from 'path';
 import { ApiRoute, RouteInfo, RouteMethod } from '../types/ApiRoute';
+import type { Logger } from '../server';
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'all'] as const;
 
@@ -111,7 +112,7 @@ export function decodePath(req: Request, _res: Response, next: NextFunction): vo
   next();
 }
 
-export async function loadRoutes(app: Express, routesPath: string): Promise<RouteInfo[]> {
+export async function loadRoutes(app: Express, routesPath: string, logger: Logger = console): Promise<RouteInfo[]> {
   const resolved = await resolveRoutes(routesPath);
   app.use(decodePath);
 
@@ -131,11 +132,11 @@ export async function loadRoutes(app: Express, routesPath: string): Promise<Rout
       if (route.options) app.options(urlPath, ...middleware, (req: Request, res: Response) => route.options!(req, res));
       if (route.all)    app.all(urlPath,    ...middleware, (req: Request, res: Response) => route.all!(req, res));
     } catch (err) {
-      console.error(`[Router] Invalid route file name: ${info.file}`);
+      logger.error(`[Router] Invalid route file name: ${info.file}`);
       throw err;
     }
 
-    console.log(`[Router] Registered: ${urlPath}`);
+    logger.info(`[Router] Registered: ${urlPath}`);
   }
 
   return resolved.map(({ info }) => info);

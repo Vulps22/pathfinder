@@ -1,17 +1,19 @@
-import { Request, Response, RequestHandler } from 'express';
+import { Request, Response, NextFunction, RequestHandler } from 'express';
 
 export type Middleware = RequestHandler;
 
+type RouteHandler = (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
+
 export interface ApiRoute {
   middleware?: Middleware[];
-  get?:    (req: Request, res: Response) => Promise<void>;
-  post?:   (req: Request, res: Response) => Promise<void>;
-  put?:    (req: Request, res: Response) => Promise<void>;
-  patch?:  (req: Request, res: Response) => Promise<void>;
-  delete?: (req: Request, res: Response) => Promise<void>;
-  head?:    (req: Request, res: Response) => Promise<void>;
-  options?: (req: Request, res: Response) => Promise<void>;
-  all?:     (req: Request, res: Response) => Promise<void>; // any method the file doesn't define
+  get?:     RouteHandler;
+  post?:    RouteHandler;
+  put?:     RouteHandler;
+  patch?:   RouteHandler;
+  delete?:  RouteHandler;
+  head?:    RouteHandler;
+  options?: RouteHandler;
+  all?:     RouteHandler; // any method the file doesn't define
 }
 
 export type RouteMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'ALL';

@@ -142,6 +142,65 @@ describe('auth.hmac', () => {
     });
   });
 
+  describe('algorithm and encoding', () => {
+    function appWith(options: Partial<Parameters<typeof hmac>[0]>) {
+      const app = express();
+      app.use(rawBody());
+      app.use(hmac({ secret: SECRET, header: HEADER, replay: false, ...options }));
+      app.post('/test', (req, res) => { res.status(200).json({ ok: true }); });
+      app.use(errorHandler);
+      return app;
+    }
+
+    // Shopify: X-Shopify-Hmac-Sha256 carries a base64 SHA-256 digest
+    const shopifyBody = JSON.stringify({ id: 820982911946154500, email: 'jon@example.com' });
+    const shopifySig = createHmac('sha256', SECRET).update(shopifyBody).digest('base64');
+
+    it('accepts a Shopify-style base64 SHA-256 signature', async () => {
+      const res = await request(appWith({ header: 'x-shopify-hmac-sha256', encoding: 'base64' }))
+        .post('/test').set('Content-Type', 'application/json').set('x-shopify-hmac-sha256', shopifySig).send(shopifyBody);
+      expect(res.status).toBe(200);
+    });
+
+    it('rejects a base64 signature when the body was tampered with', async () => {
+      const res = await request(appWith({ header: 'x-shopify-hmac-sha256', encoding: 'base64' }))
+        .post('/test').set('Content-Type', 'application/json').set('x-shopify-hmac-sha256', shopifySig)
+        .send(JSON.stringify({ id: 820982911946154500, email: 'mallory@example.com' }));
+      expect(res.status).toBe(401);
+    });
+
+    it('rejects a hex signature sent to a base64-configured route', async () => {
+      const hex = createHmac('sha256', SECRET).update(shopifyBody).digest('hex');
+      const res = await request(appWith({ header: 'x-shopify-hmac-sha256', encoding: 'base64' }))
+        .post('/test').set('Content-Type', 'application/json').set('x-shopify-hmac-sha256', hex).send(shopifyBody);
+      expect(res.status).toBe(401);
+    });
+
+    it('accepts an Intercom-style sha1= hex signature', async () => {
+      const intercomBody = JSON.stringify({ type: 'notification_event', topic: 'conversation.user.created' });
+      const sig = `sha1=${createHmac('sha1', SECRET).update(intercomBody).digest('hex')}`;
+      const res = await request(appWith({ header: 'x-hub-signature', algorithm: 'sha1', parseSignature: v => v.replace('sha1=', '') }))
+        .post('/test').set('Content-Type', 'application/json').set('x-hub-signature', sig).send(intercomBody);
+      expect(res.status).toBe(200);
+    });
+
+    it('rejects a SHA-256 signature sent to a SHA-1 route', async () => {
+      const res = await request(appWith({ algorithm: 'sha1' }))
+        .post('/test').set('Content-Type', 'application/json').set(HEADER, sign(body)).send(body);
+      expect(res.status).toBe(401);
+    });
+
+    it('returns 401 when parseSignature finds no signature in the header', async () => {
+      const res = await request(appWith({ parseSignature: v => v.split(',v1=')[1] }))
+        .post('/test').set('Content-Type', 'application/json').set(HEADER, 't=123').send(body);
+      expect(res.status).toBe(401);
+    });
+
+    it('throws at setup for an unknown algorithm', () => {
+      expect(() => hmac({ secret: SECRET, header: HEADER, algorithm: 'sha-not-real', replay: false })).toThrow();
+    });
+  });
+
   describe('secret validation', () => {
     it('throws when secret is an empty string', () => {
       expect(() => hmac({ secret: '', header: HEADER })).toThrow('non-empty secret');

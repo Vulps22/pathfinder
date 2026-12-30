@@ -48,7 +48,7 @@ The `403` is deliberately generic and doesn't name the consumer or the environme
 
 ## HMAC signature auth
 
-Verifies an HMAC-SHA256 signature over the request body, the way services like GitHub and Stripe sign webhooks. Signatures are compared in constant time.
+Verifies an HMAC signature over the request body, the way services like GitHub, Stripe and Shopify sign webhooks. It uses SHA-256 and hex by default, and both can be changed with `algorithm` and `encoding`. Signatures are compared in constant time.
 
 `rawBody()` must run first so the exact bytes that were signed are available. It reads any content type, so form-encoded webhooks such as Slack's work too.
 
@@ -72,7 +72,41 @@ export const route: ApiRoute = {
 };
 ```
 
-`auth.hmac()` throws when it's created with an empty or missing `secret`, so a misconfigured environment fails at startup instead of accepting forged signatures.
+Shopify signs with SHA-256 too, but sends the signature in base64, so set `encoding`:
+
+```ts
+// routes/webhooks/shopify.ts
+export const route: ApiRoute = {
+  middleware: [
+    rawBody(),
+    auth.hmac({
+      secret: process.env.SHOPIFY_WEBHOOK_SECRET!,
+      header: 'x-shopify-hmac-sha256',
+      encoding: 'base64',
+      replay: false, // Shopify doesn't send a timestamp
+    }),
+  ],
+  post: async (req, res) => {
+    const order = JSON.parse(req.body.toString());
+    res.status(200).send();
+  },
+};
+```
+
+Intercom signs with SHA-1 and sends `sha1=<hex>`, so set `algorithm`:
+
+```ts
+// routes/webhooks/intercom.ts
+auth.hmac({
+  secret: process.env.INTERCOM_CLIENT_SECRET!,
+  header: 'x-hub-signature',
+  algorithm: 'sha1',
+  parseSignature: value => value.replace('sha1=', ''),
+  replay: false, // Intercom doesn't send a timestamp
+}),
+```
+
+`auth.hmac()` throws when it's created with an empty or missing `secret`, or an `algorithm` Node doesn't support, so a misconfigured environment fails at startup instead of accepting forged signatures.
 
 ### Options
 
@@ -80,7 +114,9 @@ export const route: ApiRoute = {
 |---|---|---|
 | `secret` | `string` | The shared signing secret. Required and non-empty. |
 | `header` | `string` | The header carrying the signature. |
-| `parseSignature` | `(value: string) => string` | Optional. Turns the header value into a hex digest, e.g. stripping a `sha256=` prefix. |
+| `parseSignature` | `(value: string) => string` | Optional. Pulls the signature out of the header value, e.g. stripping a `sha256=` prefix. |
+| `algorithm` | `string` | Optional, default `'sha256'`. Any HMAC algorithm Node's `crypto` supports, e.g. `'sha1'` or `'sha512'`. |
+| `encoding` | `'hex' \| 'base64'` | Optional, default `'hex'`. How the signature in the header is encoded. |
 | `replay` | `HmacReplayOptions \| false` | Turns on [replay protection](#replay-protection), or `false` to leave it off. If you leave it out, it stays off and a [warning](#startup-warning) is logged at startup. |
 
 ### Responses
@@ -105,7 +141,7 @@ The middleware still works as before; the warning is there so nobody runs withou
 auth.hmac({
   secret: process.env.SHOPIFY_WEBHOOK_SECRET!,
   header: 'x-shopify-hmac-sha256',
-  parseSignature: value => Buffer.from(value, 'base64').toString('hex'),
+  encoding: 'base64',
   replay: false, // Shopify doesn't send a timestamp
 }),
 ```

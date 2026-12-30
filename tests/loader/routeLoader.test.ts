@@ -270,6 +270,12 @@ describe('loadRoutes with special characters in file names (#45)', () => {
     expect(spy).toHaveBeenCalledWith('[Router] Invalid route file name: [1st].js');
     spy.mockRestore();
   });
+
+  it('sends the invalid file name error to the given logger', async () => {
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    await expect(loadRoutes(express(), join(INVALID_FIXTURES, 'bad-param'), logger)).rejects.toThrow(TypeError);
+    expect(logger.error).toHaveBeenCalledWith('[Router] Invalid route file name: [1st].js');
+  });
 });
 
 describe('listRoutes', () => {

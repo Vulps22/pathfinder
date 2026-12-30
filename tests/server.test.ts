@@ -94,7 +94,7 @@ describe('createServer gracefulShutdown', () => {
 
   beforeEach(() => {
     exit = jest.spyOn(process, 'exit').mockImplementation((() => {}) as never);
-    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'info').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
 
@@ -169,5 +169,59 @@ describe('createServer gracefulShutdown', () => {
     server.close();
     process.emit('SIGTERM');
     expect(await code).toBe(1);
+  });
+
+  it('sends shutdown messages to the logger option', async () => {
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    server = await createServer({ port: 0, routesPath: SLOW, gracefulShutdown: { timeout: 50 }, logger });
+    const inFlight = request(server).get('/slow?ms=500').then(() => null, err => err);
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const code = exited();
+    process.emit('SIGTERM');
+
+    expect(await code).toBe(1);
+    await inFlight;
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('received, closing server'));
+    expect(logger.error).toHaveBeenCalledWith('[Server] Requests still open after 50ms, forcing exit');
+    expect(console.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('createServer logger', () => {
+  let server: http.Server;
+  const fakeLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() });
+
+  afterEach(done => {
+    jest.restoreAllMocks();
+    if (server?.listening) server.close(done);
+    else done();
+  });
+
+  it('sends route registration and startup messages to logger.info, not console', async () => {
+    const log = jest.spyOn(console, 'log');
+    const info = jest.spyOn(console, 'info');
+    const logger = fakeLogger();
+    server = await createServer({ port: 0, routesPath: FIXTURES, logger });
+
+    expect(logger.info).toHaveBeenCalledWith('[Router] Registered: /api/v1/ping');
+    expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^\[Server\] Listening on port \d+$/));
+    expect(log).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it('sends a missing routesPath warning to logger.warn', async () => {
+    const warn = jest.spyOn(console, 'warn');
+    const logger = fakeLogger();
+    server = await createServer({ port: 0, routesPath: '/nonexistent/path', logger });
+
+    expect(logger.warn).toHaveBeenCalledWith('[Server] Routes path not found: /nonexistent/path');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('logs to console when no logger is given', async () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    server = await createServer({ port: 0, routesPath: FIXTURES });
+    expect(info).toHaveBeenCalledWith('[Router] Registered: /api/v1/ping');
   });
 });
